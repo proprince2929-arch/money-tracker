@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Money Tracker</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#2563eb">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Money Tracker">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#1b1f24;--muted:#6b7280;--line:#e5e7eb;--inc:#15803d;--exp:#b91c1c;--accent:#2563eb;color-scheme:light;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111418;--card:#1b2027;--text:#eef0f3;--muted:#9aa3af;--line:#2d343d;--inc:#4ade80;--exp:#f87171;--accent:#60a5fa;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#111418;--card:#1b2027;--text:#eef0f3;--muted:#9aa3af;--line:#2d343d;--inc:#4ade80;--exp:#f87171;--accent:#60a5fa;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:4px 0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.bal{font-size:32px;font-weight:700}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.row>*{flex:1 1 120px}
+.muted{color:var(--muted);font-size:13px}
+.inc{color:var(--inc)}.exp{color:var(--exp)}
+input,select,button{font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);width:100%}
+button{background:var(--accent);color:#fff;border:0;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--muted);border:0;width:auto;padding:4px 8px;font-weight:400}
+.seg{display:flex;gap:8px;margin-bottom:10px}
+.seg label{flex:1;text-align:center;padding:10px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
+.seg input{display:none}
+.seg input:checked+span{font-weight:700}
+.seg label.on{border-color:var(--accent);background:var(--bg)}
+.tx{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid var(--line);gap:8px}
+.tx:first-child{border-top:0}
+.tx .r{text-align:right}
+svg{width:100%;height:auto;display:block}
+.chartwrap{overflow-x:auto}
+.empty{text-align:center;color:var(--muted);padding:12px}
+</style>
+</head>
+<body>
+<main>
+<h1>💰 Money Tracker</h1>
+
+<div class="card">
+  <div class="muted">Current balance</div>
+  <div class="bal" id="bal">₹0</div>
+  <div class="row" style="margin-top:10px">
+    <div><div class="muted">Total in</div><div class="inc" id="tin">₹0</div></div>
+    <div><div class="muted">Total out</div><div class="exp" id="tout">₹0</div></div>
+    <div><div class="muted">This month</div><div id="mchg">₹0</div></div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="seg" id="seg">
+    <label class="on" data-t="in"><input type="radio" name="t" value="in" checked><span>＋ Money in</span></label>
+    <label data-t="out"><input type="radio" name="t" value="out"><span>－ Money out</span></label>
+  </div>
+  <div class="row">
+    <input id="amt" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Amount (₹)">
+    <select id="cat"></select>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <input id="note" type="text" placeholder="Note (optional)">
+    <input id="date" type="date">
+  </div>
+  <button id="add" style="margin-top:10px">Add transaction</button>
+</div>
+
+<div class="card">
+  <strong>🎯 Want to buy something?</strong>
+  <div class="muted" style="margin-bottom:8px">Tell me what and how much. I’ll check your income and spending, and tell you when you can buy it.</div>
+  <div class="row">
+    <input id="pname" type="text" placeholder="Item (e.g. PS5)">
+    <input id="pprice" type="number" inputmode="decimal" min="0" placeholder="Price (₹)">
+  </div>
+  <div id="plan" style="margin-top:10px"></div>
+</div>
+
+<div class="card">
+  <strong>Balance over time</strong>
+  <div class="chartwrap" id="chart"></div>
+</div>
+
+<div class="card">
+  <strong>Spending by category</strong>
+  <div id="cats" style="margin-top:8px"></div>
+</div>
+
+<div class="card">
+  <strong>All transactions</strong>
+  <div class="muted" style="margin-bottom:6px">Each row shows the change and your balance after it.</div>
+  <div id="list"></div>
+</div>
+</main>
+
+<script>
+const CATS={in:["Salary","Gift","Refund","Other income"],out:["Food","Transport","Bills","Shopping","Rent","Health","Other"]};
+let tx=[];
+try{tx=JSON.parse(localStorage.getItem("mt_tx")||"[]")}catch(e){tx=[]}
+const $=id=>document.getElementById(id);
+const fmt=n=>(n<0?"−":"")+"₹"+Math.abs(n).toLocaleString("en-IN",{maximumFractionDigits:2});
+const today=()=>new Date().toISOString().slice(0,10);
+let type="in";
+$("date").value=today();
+
+function fillCats(){$("cat").innerHTML=CATS[type].map(c=>`<option>${c}</option>`).join("")}
+fillCats();
+document.querySelectorAll("#seg label").forEach(l=>l.onclick=()=>{
+  type=l.dataset.t;
+  document.querySelectorAll("#seg label").forEach(x=>x.classList.toggle("on",x===l));
+  fillCats();
+});
+
+function save(){try{localStorage.setItem("mt_tx",JSON.stringify(tx))}catch(e){}}
+
+$("add").onclick=()=>{
+  const a=parseFloat($("amt").value);
+  if(!(a>0)){$("amt").focus();return}
+  tx.push({id:Date.now(),type,amt:a,cat:$("cat").value,note:$("note").value.trim(),date:$("date").value||today()});
+  $("amt").value="";$("note").value="";
+  save();render();
+};
+
+function del(id){tx=tx.filter(t=>t.id!==id);save();render()}
+window.del=del;
+
+function render(){
+  const s=[...tx].sort((a,b)=>a.date===b.date?a.id-b.id:(a.date<b.date?-1:1));
+  let run=0,tin=0,tout=0;const mon=today().slice(0,7);let m=0;
+  s.forEach(t=>{
+    const d=t.type==="in"?t.amt:-t.amt;
+    run+=d;t.d=d;t.after=run;
+    if(d>0)tin+=d;else tout-=d;
+    if(t.date.slice(0,7)===mon)m+=d;
+  });
+  $("bal").textContent=fmt(run);
+  $("bal").className="bal "+(run<0?"exp":"");
+  $("tin").textContent=fmt(tin);$("tout").textContent=fmt(tout);
+  $("mchg").textContent=(m>0?"+":"")+fmt(m);
+  $("mchg").className=m>=0?"inc":"exp";
+
+  $("list").innerHTML=s.length?[...s].reverse().map(t=>`
+    <div class="tx"><div><div>${esc(t.cat)}${t.note?" · "+esc(t.note):""}</div><div class="muted">${t.date}</div></div>
+    <div class="r"><div class="${t.d>0?"inc":"exp"}">${t.d>0?"+":"−"}${fmt(Math.abs(t.d))}</div>
+    <div class="muted">Balance ${fmt(t.after)} <button class="ghost" onclick="del(${t.id})" aria-label="Delete">✕</button></div></div></div>`).join(""):
+    `<div class="empty">No transactions yet. Add your first one above.</div>`;
+
+  // category bars
+  const by={};s.filter(t=>t.type==="out").forEach(t=>by[t.cat]=(by[t.cat]||0)+t.amt);
+  const ents=Object.entries(by).sort((a,b)=>b[1]-a[1]);const mx=ents.length?ents[0][1]:1;
+  $("cats").innerHTML=ents.length?ents.map(([c,v])=>`<div style="margin:6px 0"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><span>${esc(c)}</span><span class="muted" style="text-align:right">${fmt(v)} · ${Math.round(v/tout*100)}%</span></div><div style="height:8px;border-radius:4px;background:var(--line)"><div style="height:8px;border-radius:4px;background:var(--exp);width:${v/mx*100}%"></div></div></div>`).join(""):`<div class="empty">No spending yet.</div>`;
+
+  drawChart(s);
+  _s=s;plan();
+}
+
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
+
+function drawChart(s){
+  if(s.length<2){$("chart").innerHTML=`<div class="empty">Add at least 2 transactions to see the trend.</div>`;return}
+  const pts=[{after:0},...s];const W=600,H=200,p=24;
+  const vals=pts.map(x=>x.after);const lo=Math.min(...vals,0),hi=Math.max(...vals,0);const r=(hi-lo)||1;
+  const X=i=>p+i*(W-2*p)/(pts.length-1),Y=v=>H-p-(v-lo)/r*(H-2*p);
+  const path=pts.map((x,i)=>(i?"L":"M")+X(i).toFixed(1)+" "+Y(x.after).toFixed(1)).join(" ");
+  const zero=Y(0).toFixed(1);
+  $("chart").innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Balance over time">
+  <line x1="${p}" x2="${W-p}" y1="${zero}" y2="${zero}" stroke="var(--line)" stroke-dasharray="4"/>
+  <path d="${path}" fill="none" stroke="var(--accent)" stroke-width="2.5"/>
+  ${pts.slice(1).map((x,i)=>`<circle cx="${X(i+1).toFixed(1)}" cy="${Y(x.after).toFixed(1)}" r="4" fill="${x.d>0?"var(--inc)":"var(--exp)"}"/>`).join("")}
+  <text x="${p}" y="14" font-size="11" fill="var(--muted)">High ${fmt(hi)}</text>
+  <text x="${p}" y="${H-6}" font-size="11" fill="var(--muted)">Low ${fmt(lo)}</text></svg>
+  <div class="muted">Green dots = money in, red dots = money out.</div>`;
+}
+let _s=[];
+function plan(){
+  const out=$("plan"),price=parseFloat($("pprice").value),name=esc($("pname").value.trim()||"it");
+  if(!(price>0)){out.innerHTML=`<div class="muted">Enter an item and its price to get a plan.</div>`;return}
+  const s=_s;
+  if(s.length<2){out.innerHTML=`<div class="muted">Add a few transactions first so I can learn your income and spending.</div>`;return}
+  const span=Math.max(30,Math.round((Date.now()-new Date(s[0].date))/864e5)+1),k=30/span;
+  let inc=0,exp=0;const by={};
+  s.forEach(t=>{
+    if(t.type==="in"){if(!/opening/i.test(t.note))inc+=t.amt}
+    else{exp+=t.amt;by[t.cat]=(by[t.cat]||0)+t.amt}
+  });
+  const mi=inc*k,me=exp*k,net=mi-me,bal=s[s.length-1].after,short=price-bal;
+  const fixed=["Rent","Bills","Health"];
+  const cuts=Object.entries(by).filter(([c])=>!fixed.includes(c)).sort((a,b)=>b[1]-a[1]).slice(0,3)
+    .map(([c,v])=>({c,save:v*k*0.2}));
+  const cutTotal=cuts.reduce((a,x)=>a+x.save,0),netCut=net+cutTotal;
+  const dt=d=>new Date(Date.now()+d*864e5).toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric"});
+  const days=r=>Math.ceil(short/(r/30));
+  let head,color,body="";
+  if(short<=0){
+    const left=bal-price;
+    if(left>=me){head="✅ Go ahead";color="inc";body=`You can pay for ${name} now and still have ${fmt(left)} left, which covers about a month of your spending.`}
+    else{head="⚠️ You can afford it, but it’s tight";color="exp";body=`Buying ${name} leaves only ${fmt(left)}, less than your usual monthly spending of about ${fmt(me)}. Waiting a bit to build a cushion is safer.`}
+  }else if(net<=0){
+    head="🛑 Not yet";color="exp";
+    body=`You’re short by ${fmt(short)}, and you’re currently spending as much as you earn (about ${fmt(me)} out vs ${fmt(mi)} in per month), so your balance isn’t growing.`;
+    if(netCut>0)body+=` With the cuts below you’d save about ${fmt(netCut)} a month and could buy it in about ${days(netCut)} days (${dt(days(netCut))}).`;
+  }else{
+    const d=days(net);
+    head=d<=90?`🕒 Save up first: about ${d} days`:`🛑 Not yet: about ${d} days away`;color=d<=90?"inc":"exp";
+    body=`You’re short by ${fmt(short)} and save about ${fmt(net)} a month, so at your current pace you could buy ${name} around ${dt(d)}.`;
+    if(cutTotal>0){const d2=days(net+cutTotal);body+=` With the cuts below, about ${d2} days (${dt(d2)}), which is ${d-d2} days sooner.`}
+    if(d>90)body+=" That’s a long wait, so consider a cheaper option or a bigger cut.";
+  }
+  let cutHtml="";
+  if(short>0&&cuts.length){
+    cutHtml=`<div style="margin-top:10px"><strong>What you could reduce (20% each)</strong>`+
+      cuts.map(x=>`<div class="tx"><span>${esc(x.c)}</span><span class="inc">save ~${fmt(x.save)}/month</span></div>`).join("")+
+      `<div class="muted">Rent, bills and health aren’t suggested, since they’re hard to cut.</div></div>`;
+  }
+  const basis=`<div class="muted" style="margin-top:8px">Based on your last ${span} days: about ${fmt(mi)} in and ${fmt(me)} out per month. More data makes this more accurate. This is a guide, not financial advice.</div>`;
+  out.innerHTML=`<div class="${color}" style="font-size:18px;font-weight:700">${head}</div><div style="margin-top:4px">${body}</div>${cutHtml}${basis}`;
+}
+$("pprice").oninput=plan;$("pname").oninput=plan;
+render();
+if("serviceWorker" in navigator){window.addEventListener("load",()=>{navigator.serviceWorker.register("sw.js").catch(()=>{})})}
+</script>
+</body>
+</html>
