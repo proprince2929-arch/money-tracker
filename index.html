@@ -72,6 +72,17 @@ svg{width:100%;height:auto;display:block}
 </div>
 
 <div class="card">
+  <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:nowrap"><strong>📅 Today</strong>
+  <label class="muted" style="flex:0 0 auto">Savings goal <select id="goal" style="width:auto;padding:4px"><option>10</option><option>20</option><option>30</option><option>40</option></select> %</label></div>
+  <div id="daily" style="margin-top:8px"></div>
+</div>
+
+<div class="card">
+  <strong>🏆 Monthly savings score</strong>
+  <div id="mscore" style="margin-top:8px"></div>
+</div>
+
+<div class="card">
   <strong>🎯 Want to buy something?</strong>
   <div class="muted" style="margin-bottom:8px">Tell me what and how much. I’ll check your income and spending, and tell you when you can buy it.</div>
   <div class="row">
@@ -104,7 +115,7 @@ let tx=[];
 try{tx=JSON.parse(localStorage.getItem("mt_tx")||"[]")}catch(e){tx=[]}
 const $=id=>document.getElementById(id);
 const fmt=n=>(n<0?"−":"")+"₹"+Math.abs(n).toLocaleString("en-IN",{maximumFractionDigits:2});
-const today=()=>new Date().toISOString().slice(0,10);
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
 let type="in";
 $("date").value=today();
 
@@ -156,7 +167,7 @@ function render(){
   $("cats").innerHTML=ents.length?ents.map(([c,v])=>`<div style="margin:6px 0"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><span>${esc(c)}</span><span class="muted" style="text-align:right">${fmt(v)} · ${Math.round(v/tout*100)}%</span></div><div style="height:8px;border-radius:4px;background:var(--line)"><div style="height:8px;border-radius:4px;background:var(--exp);width:${v/mx*100}%"></div></div></div>`).join(""):`<div class="empty">No spending yet.</div>`;
 
   drawChart(s);
-  _s=s;plan();
+  _s=s;plan();daily();
 }
 
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
@@ -175,6 +186,51 @@ function drawChart(s){
   <text x="${p}" y="14" font-size="11" fill="var(--muted)">High ${fmt(hi)}</text>
   <text x="${p}" y="${H-6}" font-size="11" fill="var(--muted)">Low ${fmt(lo)}</text></svg>
   <div class="muted">Green dots = money in, red dots = money out.</div>`;
+}
+let goal=20;try{goal=parseInt(localStorage.getItem('mt_goal'))||20}catch(e){}
+const ld=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const isInc=t=>t.type==='in'&&!/opening/i.test(t.note);
+const sum=a=>a.reduce((x,t)=>x+t.amt,0);
+function ms(key){
+  const m=_s.filter(t=>t.date.slice(0,7)===key),inc=sum(m.filter(isInc)),exp=sum(m.filter(t=>t.type==='out'));
+  if(!(inc>0))return null;
+  const rate=(inc-exp)/inc;
+  return{inc,exp,rate,sc:rate>0?Math.min(100,Math.round(rate/(goal/100)*80)):0};
+}
+const prevLine=p=>`<div class="muted" style="margin-top:8px">Last month: ${p.sc}/100 · ${p.inc-p.exp>=0?'saved '+fmt(p.inc-p.exp):'overspent by '+fmt(p.exp-p.inc)}</div>`;
+function daily(){
+  const s=_s,td=today(),mon=td.slice(0,7),now=new Date();
+  const dim=new Date(now.getFullYear(),now.getMonth()+1,0).getDate(),left=dim-now.getDate()+1;
+  const mTx=s.filter(t=>t.date.slice(0,7)===mon),inc=sum(mTx.filter(isInc));
+  const spent=sum(s.filter(t=>t.type==='out'&&t.date===td));
+  const before=sum(mTx.filter(t=>t.type==='out'&&t.date!==td));
+  const ago=ld(new Date(Date.now()-30*864e5));
+  const recent=s.filter(t=>t.type==='out'&&t.date>=ago&&t.date<td);
+  const span=s.length?Math.max(1,Math.min(30,Math.round((new Date(td)-new Date(s[0].date))/864e5))):1;
+  const usual=sum(recent)/span,el=$('daily');
+  let limit,basis;
+  if(inc>0){limit=Math.max(0,(inc*(1-goal/100)-before)/left);basis=`Based on this month’s income of ${fmt(inc)}, your ${goal}% savings goal and ${left} day${left>1?'s':''} left.`}
+  else if(usual>0){limit=usual;basis='Based on your usual daily spending. Add your income for a more accurate limit.'}
+  else{el.innerHTML='<div class="muted">Add some income and spending to get a daily limit.</div>'}
+  if(limit!==undefined){
+    const pct=limit>0?spent/limit:(spent>0?2:0);
+    let col,head,tip;
+    if(pct>1){col='var(--exp)';head='🚨 Over today’s limit by '+fmt(spent-limit);tip='Try not to spend any more today. Tomorrow’s limit gets smaller if you overspend now.'}
+    else if(pct>=0.7){col='#d97706';head='⚠️ Careful: '+Math.round(pct*100)+'% of today’s limit used';tip='Only '+fmt(limit-spent)+' left for today. Keep to essentials.'}
+    else{col='var(--inc)';head='✅ On track';tip='You can spend up to '+fmt(limit-spent)+' more today.'}
+    if(limit<=0){tip='Your spending budget for this month is already used up, so stick to essentials only.';if(spent===0){col='#d97706';head='⚠️ No spending budget left'}}
+    const big=usual>0&&spent>2*usual?`<div class="exp" style="margin-top:6px">⚠️ You’ve spent more than double your usual ${fmt(usual)} a day.</div>`:'';
+    el.innerHTML=`<div class="muted">Safe to spend today</div><div style="font-size:26px;font-weight:700">${fmt(limit)}</div>
+    <div style="height:10px;border-radius:5px;background:var(--line);margin:8px 0"><div style="height:10px;border-radius:5px;background:${col};width:${Math.min(100,Math.round(pct*100))}%"></div></div>
+    <div class="muted">Spent today: ${fmt(spent)}</div>
+    <div style="margin-top:6px;font-weight:700;color:${col}">${head}</div><div>${tip}</div>${big}<div class="muted" style="margin-top:6px">${basis}</div>`;
+  }
+  const cur=ms(mon),pm=new Date(now.getFullYear(),now.getMonth()-1,1),prev=ms(pm.getFullYear()+'-'+String(pm.getMonth()+1).padStart(2,'0')),out=$('mscore');
+  if(!cur){out.innerHTML='<div class="muted">Add your income this month to see your savings score.</div>'+(prev?prevLine(prev):'');return}
+  const sv=cur.inc-cur.exp,fin=now.getDate()===dim;
+  const [lab,c]=cur.rate>=goal/100?['✅ You saved money and met your goal','var(--inc)']:cur.rate>0?['🟡 You saved a little, but below your goal','#d97706']:['🛑 You did not save: you spent more than you earned','var(--exp)'];
+  out.innerHTML=`<div class="muted">${fin?'Final score for this month':'This month so far'}</div><div style="font-size:32px;font-weight:700;color:${c}">${cur.sc}<span class="muted" style="font-size:16px">/100</span></div><div style="font-weight:700;color:${c}">${lab}</div>
+  <div class="muted" style="margin-top:6px">Earned ${fmt(cur.inc)} · Spent ${fmt(cur.exp)} · ${sv>=0?'Saved '+fmt(sv)+' ('+Math.round(cur.rate*100)+'%)':'Overspent by '+fmt(-sv)}. Goal: ${goal}%.</div>${prev?prevLine(prev):''}`;
 }
 let _s=[];
 function plan(){
@@ -221,6 +277,7 @@ function plan(){
   out.innerHTML=`<div class="${color}" style="font-size:18px;font-weight:700">${head}</div><div style="margin-top:4px">${body}</div>${cutHtml}${basis}`;
 }
 $("pprice").oninput=plan;$("pname").oninput=plan;
+$('goal').value=goal;$('goal').onchange=()=>{goal=+$('goal').value;try{localStorage.setItem('mt_goal',goal)}catch(e){};daily()};
 render();
 if("serviceWorker" in navigator){window.addEventListener("load",()=>{navigator.serviceWorker.register("sw.js").catch(()=>{})})}
 </script>
