@@ -37,6 +37,10 @@ button.ghost{background:transparent;color:var(--muted);border:0;width:auto;paddi
 .tx:first-child{border-top:0}
 .tx .r{text-align:right}
 svg{width:100%;height:auto;display:block}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips label{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:20px;padding:6px 12px;font-size:14px;cursor:pointer}
+.chips input{width:auto;padding:0}
+textarea{font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);width:100%;min-height:70px;resize:vertical}
 .chartwrap{overflow-x:auto}
 .empty{text-align:center;color:var(--muted);padding:12px}
 </style>
@@ -80,6 +84,37 @@ svg{width:100%;height:auto;display:block}
 <div class="card">
   <strong>🏆 Monthly savings score</strong>
   <div id="mscore" style="margin-top:8px"></div>
+</div>
+
+<div class='card'>
+  <strong>🧠 Savings coach</strong>
+  <div class='muted' style='margin-bottom:8px'>Set a goal, tell me what’s stopping you from saving, and I’ll suggest what to do.</div>
+  <div class='row'><input id='gname' type='text' placeholder='Goal (e.g. Laptop)'><input id='gamt' type='number' inputmode='decimal' min='0' placeholder='Target (₹)'><input id='gdate' type='date'></div>
+  <div id='gplan' style='margin-top:10px'></div>
+  <div style='margin-top:14px'><strong>What’s stopping you from saving?</strong></div>
+  <div class='chips' id='probs' style='margin:8px 0'>
+    <label><input type='checkbox' value='food'>Food and delivery</label>
+    <label><input type='checkbox' value='impulse'>Impulse buying</label>
+    <label><input type='checkbox' value='early'>Money runs out early</label>
+    <label><input type='checkbox' value='subs'>Subscriptions</label>
+    <label><input type='checkbox' value='friends'>Outings and friends</label>
+    <label><input type='checkbox' value='nobudget'>No budget</label>
+    <label><input type='checkbox' value='irregular'>Irregular income</label>
+    <label><input type='checkbox' value='debt'>EMIs and debt</label>
+    <label><input type='checkbox' value='low'>Income feels too low</label>
+  </div>
+  <textarea id='ptext' placeholder='Or describe it in your own words, e.g. I spend too much on Swiggy and friends’ parties'></textarea>
+  <button id='getadvice' style='margin-top:10px'>Get advice</button>
+  <div id='advice'></div>
+</div>
+
+<div class='card'>
+  <strong>💬 Ask your money coach</strong>
+  <div class='muted' style='margin-bottom:8px'>Ask about your saving, spending, budget or goal. It only answers money questions, and it works from your own data on this phone.</div>
+  <div class='chips' id='quick' style='margin-bottom:10px'></div>
+  <div id='chatlog' style='display:flex;flex-direction:column;gap:8px;margin-bottom:8px'></div>
+  <div class='row' style='flex-wrap:nowrap'><input id='q' type='text' placeholder='e.g. Why am I not able to save?' style='flex:1 1 auto'><button id='send' style='flex:0 0 auto;width:auto;padding:10px 16px'>Send</button></div>
+  <div class='muted' style='margin-top:10px'>Free and private: nothing you type here is sent anywhere.</div>
 </div>
 
 <div class="card">
@@ -167,7 +202,7 @@ function render(){
   $("cats").innerHTML=ents.length?ents.map(([c,v])=>`<div style="margin:6px 0"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><span>${esc(c)}</span><span class="muted" style="text-align:right">${fmt(v)} · ${Math.round(v/tout*100)}%</span></div><div style="height:8px;border-radius:4px;background:var(--line)"><div style="height:8px;border-radius:4px;background:var(--exp);width:${v/mx*100}%"></div></div></div>`).join(""):`<div class="empty">No spending yet.</div>`;
 
   drawChart(s);
-  _s=s;plan();daily();
+  _s=s;plan();daily();goalPlan();
 }
 
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
@@ -232,6 +267,205 @@ function daily(){
   out.innerHTML=`<div class="muted">${fin?'Final score for this month':'This month so far'}</div><div style="font-size:32px;font-weight:700;color:${c}">${cur.sc}<span class="muted" style="font-size:16px">/100</span></div><div style="font-weight:700;color:${c}">${lab}</div>
   <div class="muted" style="margin-top:6px">Earned ${fmt(cur.inc)} · Spent ${fmt(cur.exp)} · ${sv>=0?'Saved '+fmt(sv)+' ('+Math.round(cur.rate*100)+'%)':'Overspent by '+fmt(-sv)}. Goal: ${goal}%.</div>${prev?prevLine(prev):''}`;
 }
+let gp={name:'',amt:'',date:''};
+try{gp=JSON.parse(localStorage.getItem('mt_gp')||'null')||gp}catch(e){}
+function stats(){
+  const s=_s;if(s.length<2)return null;
+  const span=Math.max(30,Math.round((Date.now()-new Date(s[0].date))/864e5)+1),k=30/span,by={};let inc=0,exp=0;
+  s.forEach(t=>{if(t.type==='in'){if(!/opening/i.test(t.note))inc+=t.amt}else{exp+=t.amt;by[t.cat]=(by[t.cat]||0)+t.amt*k}});
+  return{mi:inc*k,me:exp*k,net:(inc-exp)*k,bal:s[s.length-1].after,by};
+}
+function goalCalc(st){
+  const amt=parseFloat($('gamt').value),dt=$('gdate').value;
+  if(!st||!(amt>0)||!dt)return null;
+  const days=Math.ceil((new Date(dt)-new Date(today()))/864e5);
+  if(days<=0)return{bad:true};
+  const left=amt-st.bal;
+  if(left<=0)return{done:true,amt};
+  const need=left/(days/30);
+  return{amt,dt,days,left,need,gap:need-st.net};
+}
+function goalPlan(){
+  const el=$('gplan'),nm=esc($('gname').value.trim()||'your goal');
+  gp={name:$('gname').value,amt:$('gamt').value,date:$('gdate').value};
+  try{localStorage.setItem('mt_gp',JSON.stringify(gp))}catch(e){}
+  if(!(parseFloat(gp.amt)>0)||!gp.date){el.innerHTML="<div class='muted'>Enter a goal, the amount and the date you want it by.</div>";return}
+  const st=stats();
+  if(!st){el.innerHTML="<div class='muted'>Add a few transactions so I can see how much you save now.</div>";return}
+  const g=goalCalc(st);
+  if(g.bad){el.innerHTML="<div class='muted'>That date has already passed. Pick a later date.</div>";return}
+  if(g.done){el.innerHTML=`<div class='inc' style='font-weight:700'>✅ You already have ${fmt(st.bal)}, enough for ${nm}.</div>`;return}
+  const pct=Math.min(100,Math.max(0,Math.round(st.bal/g.amt*100)));
+  const eta=st.net>0?new Date(Date.now()+g.left/(st.net/30)*864e5).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}):null;
+  el.innerHTML=`<div class='muted'>Goal: ${nm} · ${fmt(g.amt)} by ${g.dt}</div>
+  <div style='height:10px;border-radius:5px;background:var(--line);margin:8px 0'><div style='height:10px;border-radius:5px;background:var(--accent);width:${pct}%'></div></div>
+  <div class='muted'>You have ${fmt(st.bal)} (${pct}%) · still need ${fmt(g.left)} · ${g.days} days left</div>
+  <div style='margin-top:8px'>To reach it on time you need to save about <strong>${fmt(g.need)}</strong> a month. You currently save about <strong>${fmt(st.net)}</strong> a month.</div>`
+  +(g.gap<=0?"<div class='inc' style='font-weight:700;margin-top:6px'>✅ On track. Keep going.</div>":`<div class='exp' style='font-weight:700;margin-top:6px'>⚠️ You’re ${fmt(g.gap)} a month short (about ${fmt(g.gap/30)} a day).</div>`+(eta?`<div class='muted'>At your current pace you’d reach it around ${eta}.</div>`:"<div class='muted'>At your current pace your balance isn’t growing.</div>"))
+  +"<div class='muted' style='margin-top:6px'>I treat your current balance as your savings.</div>";
+}
+const KW={food:/food|eat|swiggy|zomato|restaurant|order|canteen|chai|coffee|snack/,impulse:/impuls|shopping|amazon|flipkart|sale|offer|online|buy/,early:/salary|finish|run out|runs out|end of (the )?month|early|nothing left|all my money/,subs:/subscri|netflix|prime|spotify|ott|recharge/,friends:/friend|party|parties|outing|trip|treat|movie|social|hang/,nobudget:/budget|track|plan|dont|don.t know|no idea|where.*money|confus/,irregular:/irregular|freelance|vary|not fixed|gig|uncertain/,debt:/emi|loan|debt|credit card|borrow|interest/,low:/low income|less income|small salary|not enough|too much expense|rent|inflation|expensive/};
+const TT={food:'🍔 Food and delivery',impulse:'🛍️ Impulse buying',early:'📉 Money runs out early in the month',subs:'📱 Subscriptions and recharges',friends:'🎉 Outings and friends',nobudget:'🧾 No budget, or not sure where the money goes',irregular:'🔀 Irregular income',debt:'💳 EMIs and debt',low:'💼 Income feels too low for expenses'};
+const TIPS={
+ food:st=>['Cook or pack food at least 3 days a week. Delivery fees and packaging quietly add up.',st&&st.by.Food?`You spend about ${fmt(st.by.Food)} a month on Food. A 20% cut saves ${fmt(st.by.Food*.2)} a month.`:'Set a weekly food limit and check it every Sunday.','Order only on fixed days, such as once a week, instead of whenever you feel like it.'],
+ impulse:st=>['Use the 48-hour rule: add the item to the “Want to buy something?” card and decide after two days.','Remove saved cards from shopping apps and turn off sale notifications.',st&&st.by.Shopping?`Shopping is about ${fmt(st.by.Shopping)} a month for you. A cap of ${fmt(st.by.Shopping*.8)} would save ${fmt(st.by.Shopping*.2)}.`:'Set a fixed monthly shopping amount and stop when it is used.'],
+ early:st=>['Pay yourself first: on salary day, move your savings amount out before you spend anything.','Follow the “Safe to spend today” number in the Today card, because spending is usually heaviest in the first week.','Split your month into 4 weekly budgets so one week can’t eat the rest.'],
+ subs:st=>['List every subscription and recharge, and cancel anything you haven’t used in 30 days.','Share family or group plans where you can.','Set a reminder before free trials end so they don’t turn into paid plans.'],
+ friends:st=>['Set a fixed monthly “fun” amount. It is a budget, not a mood.','Choose free or cheaper plans for half of your outings.','Log each outing so you can see the monthly total.'],
+ nobudget:st=>['Log every expense for 30 days. This app already does that for you.','Try 50/30/20 as a starting point: 50% needs, 30% wants, 20% savings.','Check the “Spending by category” bars once a week and pick one category to trim.'],
+ irregular:st=>['Plan your budget around your lowest recent month, not the average.','In a good month, move the extra into savings first, before spending it.','Build a cushion of at least one month of expenses.'],
+ debt:st=>['Pay off the highest-interest debt first. Credit cards are usually the most expensive.','Avoid taking new EMIs until the current ones come down.','Even a small payment above the minimum reduces interest over time.'],
+ low:st=>['Look at fixed costs first (rent, bills): one cheaper change repeats every month.','Start with a small, realistic target. Saving ₹100 a day is ₹3,000 a month.','Think about raising income over time, through side work or a new skill.']
+};
+function advice(){
+  const st=stats(),txt=$('ptext').value.toLowerCase(),found=new Set([...document.querySelectorAll('#probs input:checked')].map(x=>x.value));
+  Object.entries(KW).forEach(([k,r])=>{if(r.test(txt))found.add(k)});
+  let h='';
+  found.forEach(k=>{h+=`<div style='margin-top:12px'><strong>${TT[k]}</strong><ul style='margin:4px 0 0;padding-left:20px'>${TIPS[k](st).map(x=>'<li>'+x+'</li>').join('')}</ul></div>`});
+  const g=goalCalc(st);
+  if(st&&g&&g.gap>0){
+    const fixed=['Rent','Bills','Health'],cuts=Object.entries(st.by).filter(([c])=>!fixed.includes(c)).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([c,v])=>({c,v:v*.2})),tot=cuts.reduce((a,x)=>a+x.v,0);
+    if(cuts.length)h+=`<div style='margin-top:12px'><strong>📌 To close your ${fmt(g.gap)} monthly gap</strong><ul style='margin:4px 0 0;padding-left:20px'>${cuts.map(x=>`<li>Trim ${esc(x.c)} by 20% to save about ${fmt(x.v)} a month</li>`).join('')}<li>${tot>=g.gap?'Doing all three would close the gap.':'Doing all three saves '+fmt(tot)+', which covers part of the gap. Consider a later goal date or a smaller target for the rest.'}</li></ul></div>`;
+  }
+  if(!h)h="<div class='muted' style='margin-top:10px'>Choose a problem above or describe it in your own words, and I’ll give you advice.</div>";
+  else h+="<div class='muted' style='margin-top:12px'>This advice is rule-based, built from your recorded spending and what you tell me. It is a guide, not financial advice.</div>";
+  $('advice').innerHTML=h;
+}
+let chat=[];
+function addMsg(role,text){
+  const d=document.createElement('div');
+  d.style.cssText='white-space:pre-wrap;padding:8px 12px;border-radius:12px;max-width:90%;'+(role==='user'?'align-self:flex-end;background:var(--accent);color:#fff':'align-self:flex-start;background:var(--bg);border:1px solid var(--line)');
+  d.textContent=text;$('chatlog').appendChild(d);return d;
+}
+function mctx(){
+  const st=stats(),td=today();
+  if(!st)return 'The user has not logged enough transactions yet.';
+  const spent=sum(_s.filter(t=>t.type==='out'&&t.date===td));
+  const cats=Object.entries(st.by).sort((a,b)=>b[1]-a[1]).slice(0,5).map(([c,v])=>c+' '+Math.round(v)).join(', ');
+  let c='Currency: Indian rupees. Current balance: '+Math.round(st.bal)+'. Average per month: income '+Math.round(st.mi)+', spending '+Math.round(st.me)+', net saving '+Math.round(st.net)+'. Top spending categories per month: '+(cats||'none')+'. Spent today: '+Math.round(spent)+'. Savings goal: '+goal+'% of income.';
+  if(parseFloat(gp.amt)>0&&gp.date)c+=' Money goal: '+(gp.name||'unnamed')+', '+gp.amt+' by '+gp.date+'.';
+  return c;
+}
+function lim(){
+  const td=today(),mon=td.slice(0,7),now=new Date(),dim=new Date(now.getFullYear(),now.getMonth()+1,0).getDate(),left=dim-now.getDate()+1;
+  const mTx=_s.filter(t=>t.date.slice(0,7)===mon),inc=sum(mTx.filter(isInc));
+  const spent=sum(_s.filter(t=>t.type==='out'&&t.date===td)),before=sum(mTx.filter(t=>t.type==='out'&&t.date!==td));
+  return inc>0?{limit:Math.max(0,(inc*(1-goal/100)-before)/left),spent}:{spent};
+}
+const MONEY=/\b(money|save|saving|savings|spend|spent|spending|budget|income|salary|expense|expenses|bill|bills|rent|emi|loan|debt|goal|balance|afford|price|rupee|rupees|cash|invest|earn|earning|pay|cost|cheap|discount|score|category|categories|subscription|subscriptions|credit|wallet|bank|upi|buy|purchase|food|shopping|swiggy|zomato)\b|₹/;
+function scn(t){
+  const re=/[0-9][0-9,.]*/g,nums=[];let m;
+  while((m=re.exec(t))){const v=parseFloat(m[0].replace(/,/g,''));if(v>0)nums.push({v,i:m.index,e:m.index+m[0].length})}
+  const clsA=/\b(pocket|allowance|income|salary|earn|earning|stipend|receive|get|gets)\b/,clsC=/\b(pay|paying|spend|cost|costs|fare|travel|traveling|travelling|transport|bus|auto|metro|cab|taxi|commute|rent|food|recharge|bill|bills|emi|need|needs)\b/;
+  let A=0,C=0,S=0;
+  nums.forEach((n,k)=>{
+    const prev=k?nums[k-1].e:0,bef=t.slice(Math.max(prev,n.i-45),n.i),aft=t.slice(n.e,n.e+25);
+    if(/^ ?(%|percent|per cent)/.test(aft))return;
+    const pos=(re,s,lastOne)=>{let p=-1,m;const g=new RegExp(re.source,'g');while((m=g.exec(s))){p=m.index;if(!lastOne)break}return p};
+    const cl=(s,l)=>{const a=pos(clsA,s,l),c=pos(clsC,s,l);return a<0&&c<0?'':(c<0||(a>=0&&(l?a>c:a<c))?'A':'C')};
+    const c=/save|saving/.test(bef.slice(-14))?'S':(cl(bef,true)||cl(aft,false));
+    if(c==='A'&&!A)A=n.v;else if(c==='C'&&!C)C=n.v;else if(c==='S'&&!S)S=n.v;
+  });
+  const pm=t.match(/([0-9]+) ?(%|percent|per cent)/);
+  if(!S&&A){if(/half|50 ?%|fifty percent/.test(t))S=A/2;else if(pm)S=A*parseFloat(pm[1])/100;else if(/third/.test(t))S=A/3;else if(/quarter/.test(t))S=A/4}
+  if(!A&&!C)return null;
+  if(A&&!C&&!S)return null;
+  if(!A&&!/sav/.test(t))return null;
+  const trav=/\b(travel|traveling|travelling|transport|bus|auto|metro|cab|taxi|commute|commuting|fare|petrol|train|ride)\b/.test(t),food=/\b(food|swiggy|zomato|lunch|dinner|snack|snacks|canteen)\b/.test(t);
+  const nm=trav?'Travel':food?'Food':/\brent\b/.test(t)?'Rent':'This expense',lc=nm.toLowerCase();
+  const per=/every ?day|daily|per day|a day|each day/.test(t)?' a day':/week/.test(t)?' a week':/month/.test(t)?' a month':'';
+  const tips=trav?'walk or cycle for short trips, share autos or cabs, use a monthly bus or metro pass instead of single tickets, and travel off-peak':food?TIPS.food(null).slice(0,2).join(' ').replace(/[.]$/,''):'look for a cheaper option, or pay for it less often';
+  if(!A)return 'Got it: '+lc+' costs about '+fmt(C)+per+'. How much pocket money or income do you get'+per+'? Then I can show you how much you can save. Meanwhile, to cut '+lc+': '+tips+'.';
+  if(!C)return 'With '+fmt(A)+per+' and a saving target of '+fmt(S)+', you can spend '+fmt(A-S)+per+'. Tell me your fixed costs, like travel, and I will check whether it fits.';
+  if(S>A)return 'Your saving target ('+fmt(S)+') is more than the money you get ('+fmt(A)+'). Try a smaller target first, like half of it.';
+  const spend=A-S,short=C-spend,pc=Math.ceil(short/C*100);
+  let r='Let’s work it out'+(per?' ('+per.trim()+')':'')+':\n• Money you get: '+fmt(A)+'\n'+(S?'• Saving target: '+fmt(S)+'\n• Left to spend: '+fmt(spend)+'\n':'')+'• '+nm+': '+fmt(C)+'\n\n';
+
+  if(!S){
+    const m0=Math.max(0,A-C);
+    return r+'With '+lc+' at '+fmt(C)+', the most you can save is '+fmt(m0)+per+(m0>0?' ('+Math.round(m0/A*100)+'% of your money)':'')+'. Tell me your target (for example, “save half”) and I will show how to reach it. To save more: '+tips+'.';
+  }
+  if(short<=0)return r+'✅ This works. Pay '+fmt(C)+' for '+lc+', keep '+fmt(spend-C)+' for everything else, and save '+fmt(S)+per+'.\n\nTips: save first (move '+fmt(S)+' to savings as soon as you get your money), and try to '+tips+' so you can save even more.';
+  const n=Math.floor(Math.max(0,spend)/C*7),mx=Math.max(0,A-C);
+  r+='⚠️ '+nm+' alone is '+fmt(short)+' more than what you have left to spend, so saving '+fmt(S)+per+' is not possible at the current cost. Here is how to close the '+fmt(short)+' gap:\n';
+  r+='1. Cut '+lc+' by about '+pc+'%: '+tips+'.\n';
+  if(trav&&per===' a day'&&n>0)r+='2. Pay for travel on fewer days: you can afford full travel on about '+n+' of every 7 days. Walk, share a lift or work from home on the rest.\n';
+  else r+='2. Do it less often: skip it or reduce how often you pay for it.\n';
+  r+='3. Start with a smaller target: at today’s cost you can save '+fmt(mx)+per+'. Every '+fmt(10)+' you cut from '+lc+' adds '+fmt(10)+' to your savings, so raise the target as costs come down.\n';
+  r+='4. Raise your income: even '+fmt(short)+per+' extra (tutoring, side work, selling unused things) closes the gap.\n\nTip: save first. Move '+fmt(S)+' into savings as soon as you get your money and spend only the rest.';
+  return r;
+}
+function brain(q){
+  const t=q.toLowerCase(),st=stats();
+  const price=parseFloat(((t.match(/[0-9][0-9,]*/)||[''])[0]).replace(/,/g,''))||0;
+  if(/^(hi|hello|hey|namaste)/.test(t))return 'Hi! I can help with your money: where it goes, how much you can spend today, your goal, your score, and ways to save. What would you like to know?';
+  if(!MONEY.test(t))return 'I can only help with your money, like saving, spending, budgets and goals. Ask me something about those.';
+  const sc=scn(t);if(sc)return sc;
+  if(!st)return 'I need a few more transactions first. Add some income and spending, then ask me again.';
+  const top=Object.entries(st.by).sort((a,b)=>b[1]-a[1]),flex=top.filter(([c])=>!['Rent','Bills','Health'].includes(c));
+  if(/afford|(can|should|could) i (buy|get|purchase)/.test(t)){
+    if(!(price>0))return 'Tell me the price (for example: Can I afford a phone for 15000?) and I will check it against your balance and savings.';
+    const left=st.bal-price;
+    if(left>=st.me)return 'Yes. You can pay '+fmt(price)+' now and still have '+fmt(left)+' left, about a month of your spending.';
+    if(left>=0)return 'You can pay it, but only '+fmt(left)+' would be left, less than a month of spending ('+fmt(st.me)+'). I would wait and build a cushion first.';
+    const d=st.net>0?Math.ceil(-left/(st.net/30)):0;
+    return 'Not yet. You are short by '+fmt(-left)+'. '+(d?'At your current saving of '+fmt(st.net)+' a month, you could buy it in about '+d+' days.':'Your balance is not growing right now, so cut spending first.');
+  }
+  if(/today|daily|per day|a day|limit/.test(t)){
+    const d=lim();
+    if(d.limit===undefined)return 'Add this month’s income to get a safe daily limit. So far today you have spent '+fmt(d.spent)+'.';
+    return 'Safe to spend today: '+fmt(d.limit)+'. You have spent '+fmt(d.spent)+(d.spent>d.limit?', which is '+fmt(d.spent-d.limit)+' over. Try to stop spending for today.':', so you can spend about '+fmt(d.limit-d.spent)+' more.');
+  }
+  if(/goal|reach|target|how long|when can/.test(t)){
+    const g=goalCalc(st);
+    if(!g)return 'Set a goal first in the Savings coach card (name, amount and date), then ask me again.';
+    if(g.bad)return 'The date you set has already passed. Pick a later date.';
+    if(g.done)return 'You already have enough for your goal.';
+    let r='For your goal you need '+fmt(g.need)+' a month ('+fmt(g.left)+' in '+g.days+' days). You save about '+fmt(st.net)+' a month. ';
+    if(g.gap<=0)return r+'You are on track. Keep going.';
+    r+='You are '+fmt(g.gap)+' a month short, about '+fmt(g.gap/30)+' a day.';
+    if(flex[0])r+=' Trimming '+flex[0][0]+' by 20% would save about '+fmt(flex[0][1]*.2)+' a month.';
+    return r;
+  }
+  if(/where|going|biggest|most|top|categor|breakdown/.test(t)){
+    if(!top.length)return 'You have not logged any spending yet.';
+    return 'Your biggest spending areas (per month):\n'+top.slice(0,4).map(([c,v])=>'• '+c+': '+fmt(v)+' ('+Math.round(v/st.me*100)+'%)').join('\n');
+  }
+  if(/score|did i save|this month/.test(t)){
+    const c=ms(today().slice(0,7));
+    if(!c)return 'Add this month’s income to see your savings score.';
+    const sv=c.inc-c.exp;
+    return 'Your score so far is '+c.sc+'/100. You earned '+fmt(c.inc)+' and spent '+fmt(c.exp)+', so you '+(sv>=0?'saved '+fmt(sv):'overspent by '+fmt(-sv))+'.';
+  }
+  if(/balance|do i have|is left|have left/.test(t))return 'Your balance is '+fmt(st.bal)+'. On average you earn '+fmt(st.mi)+' and spend '+fmt(st.me)+' a month.';
+  const found=Object.keys(KW).filter(k=>KW[k].test(t));
+  if(found.length||/sav|why|reduce|cut|tips|advice|help|improve/.test(t)){
+    let r='Here is what I see: you earn about '+fmt(st.mi)+' and spend about '+fmt(st.me)+' a month, so you '+(st.net>=0?'save about '+fmt(st.net):'overspend by about '+fmt(-st.net))+' a month.';
+    if(flex[0])r+='\nYour biggest flexible spending is '+flex[0][0]+' ('+fmt(flex[0][1])+'). A 20% cut saves about '+fmt(flex[0][1]*.2)+' a month.';
+    found.slice(0,2).forEach(k=>{r+='\n\n'+TT[k]+'\n'+TIPS[k](st).slice(0,2).map(x=>'• '+x).join('\n')});
+    if(!found.length)r+='\n\nTell me what makes saving hard (food, friends, subscriptions, EMIs…) and I will give you targeted tips.';
+    return r;
+  }
+  return 'I can help with: where your money goes, how much to spend today, whether you can afford something, your goal progress, your savings score, and tips to save. Try one of those.';
+}
+function ask(){
+  const q=$('q').value.trim();if(!q)return;
+  $('q').value='';addMsg('user',q);addMsg('bot',brain(q));
+}
+async function askAI(){
+  const q=$('q').value.trim();if(!q)return;
+  const u=$('wurl').value.trim();
+  try{localStorage.setItem('mt_w',u)}catch(e){}
+  if(!u){addMsg('bot','Please connect the AI first: open “Connect the AI” below and paste your coach server address.');return}
+  $('q').value='';chat.push({role:'user',content:q});addMsg('user',q);
+  const w=addMsg('bot','Thinking…');$('send').disabled=true;
+  try{
+    const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:chat.slice(-10),context:mctx()})});
+    const d=await r.json(),a=d.reply||d.error||'Something went wrong. Please try again.';
+    w.textContent=a;if(d.reply)chat.push({role:'assistant',content:a});
+  }catch(e){w.textContent='Could not reach the AI. Check your internet and the server address.'}
+  $('send').disabled=false;
+}
 let _s=[];
 function plan(){
   const out=$("plan"),price=parseFloat($("pprice").value),name=esc($("pname").value.trim()||"it");
@@ -277,6 +511,10 @@ function plan(){
   out.innerHTML=`<div class="${color}" style="font-size:18px;font-weight:700">${head}</div><div style="margin-top:4px">${body}</div>${cutHtml}${basis}`;
 }
 $("pprice").oninput=plan;$("pname").oninput=plan;
+$('gname').value=gp.name||'';$('gamt').value=gp.amt||'';$('gdate').value=gp.date||'';['gname','gamt','gdate'].forEach(i=>$(i).oninput=goalPlan);$('getadvice').onclick=advice;
+try{$('wurl').value=localStorage.getItem('mt_w')||''}catch(e){}
+$('send').onclick=ask;
+['Where does my money go?','How much can I spend today?','Am I on track for my goal?','How can I save more?'].forEach(x=>{const b=document.createElement('button');b.textContent=x;b.style.cssText='width:auto;background:var(--bg);color:var(--text);border:1px solid var(--line);font-weight:400;font-size:14px;padding:6px 12px;border-radius:20px';b.onclick=()=>{$('q').value=x;ask()};$('quick').appendChild(b)});$('q').onkeydown=e=>{if(e.key==='Enter')ask()};
 $('goal').value=goal;$('goal').onchange=()=>{goal=+$('goal').value;try{localStorage.setItem('mt_goal',goal)}catch(e){};daily()};
 render();
 if("serviceWorker" in navigator){window.addEventListener("load",()=>{navigator.serviceWorker.register("sw.js").catch(()=>{})})}
